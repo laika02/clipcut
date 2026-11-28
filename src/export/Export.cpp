@@ -166,12 +166,20 @@ static QList<Cluster> clusterRanges(const QList<Interval> &ranges) {
     return result;
 }
 // Input i covers cluster i; its time zero is the video's time `cluster.start`.
+// Each input starts up to 0.5 s before its cluster: an AAC decoder needs the frame
+// before a seek point to reconstruct audio, so decoding from exactly the cluster start
+// leaves its first ~25 ms partly silent (FFmpeg 9.0 adds no pre-roll of its own).
+// Trims are offset by the pre-roll, so it never reaches the output.
+static Time preroll(const ExportPlan &p, const Cluster &c) {
+    return std::clamp<Time>(c.start + p.source.videoStart - p.source.formatStart, 0, Second / 2);
+}
 static QStringList clusterInputs(const ExportPlan &p, const QList<Cluster> &clusters) {
     QStringList args;
     for (const auto &c : clusters) {
-        const Time at = c.start + p.source.videoStart - p.source.formatStart;
+        const Time lead = preroll(p, c);
+        const Time at = c.start + p.source.videoStart - p.source.formatStart - lead;
         if (at > 0) args += {"-ss", timeArg(at)};
-        args += {"-t", timeArg(c.end - c.start + Second / 2), "-i", p.source.path};
+        args += {"-t", timeArg(c.end - c.start + lead + Second / 2), "-i", p.source.path};
     }
     return args;
 }
@@ -191,7 +199,7 @@ static Graph videoGraph(const ExportPlan &p, const QList<Cluster> &clusters) {
         g.filters << QString("[%1:%2]%3").arg(c).arg(p.source.videoIndex).arg(count > 1 ? QString("split=%1").arg(count) + labels(branch, count) : "null[" + branch + "0]");
         for (int k = 0; k < count; ++k) {
             const auto r = p.ranges[cluster.ranges[k]];
-            g.filters << QString("[%1%2]trim=start=%3:end=%4,setpts=PTS-STARTPTS[v%5]").arg(branch).arg(k).arg(timeArg(r.start - cluster.start), timeArg(r.end - cluster.start)).arg(cluster.ranges[k]);
+            g.filters << QString("[%1%2]trim=start=%3:end=%4,setpts=PTS-STARTPTS[v%5]").arg(branch).arg(k).arg(timeArg(r.start - cluster.start + preroll(p, cluster)), timeArg(r.end - cluster.start + preroll(p, cluster))).arg(cluster.ranges[k]);
             joined += QString("[v%1]").arg(cluster.ranges[k]);
         }
     }
@@ -231,7 +239,8 @@ static Graph audioGraph(const ExportPlan &p, const QList<Cluster> &clusters, con
                 QStringList conditions;
                 for (auto m : muted(p.edits, track, {r.start, r.start + length}))
                     conditions << QString("gte(t,%1)*lt(t,%2)").arg(timeArg(m.start - r.start), timeArg(m.end - r.start));
-                QString chain = QString("atrim=start=%1:end=%2,asetpts=PTS-STARTPTS").arg(timeArg(r.start - cluster.start), timeArg(r.start - cluster.start + length));
+                const Time from = r.start - cluster.start + preroll(p, cluster);
+                QString chain = QString("atrim=start=%1:end=%2,asetpts=PTS-STARTPTS").arg(timeArg(from), timeArg(from + length));
                 if (!conditions.isEmpty()) chain += ",aeval=exprs='if(" + conditions.join('+') + ",0,val(ch))':c=same";
                 if (gain(p.edits, track) != 1.0) chain += QString(",volume=%1").arg(gain(p.edits, track), 0, 'f', 6);
                 chain += QString(",apad=whole_dur=%1,atrim=duration=%1").arg(timeArg(length));

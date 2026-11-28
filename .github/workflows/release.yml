@@ -26,6 +26,9 @@ jobs:
     container:
       # Must equal the image line in packaging/linux/environment.lock (checked below).
       image: docker.io/artixlinux/artixlinux:base-devel@sha256:59133eb445c0f6b4d06fbec53794cca06d1f6ea9d627fa7e051653cf829c0712
+      # Arch's sway binary carries the cap_sys_nice file capability; without it in the
+      # container's bounding set the kernel refuses to execute sway (EPERM).
+      options: --cap-add=SYS_NICE
     env:
       CLIPCUT_BUILD_IMAGE: docker.io/artixlinux/artixlinux:base-devel@sha256:59133eb445c0f6b4d06fbec53794cca06d1f6ea9d627fa7e051653cf829c0712
     steps:

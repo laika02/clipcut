@@ -12,6 +12,7 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <cmath>
+#include <limits>
 #include <cstring>
 #include "core/Edit.hpp"
 #include "export/Export.hpp"
@@ -153,8 +154,13 @@ class ExportTest : public QObject {
         }
         std::sort(expected.begin(), expected.end());
         // Beeps are measured from each track's first sample; express them relative to the first video frame.
+        // Earliest timestamp among the stream's first packets (%+#N counts packets of
+        // all streams, and B-frames make the first video packet's pts not the earliest).
         const auto first = [&](const QString &stream) {
-            return tool("ffprobe", {"-v", "error", "-select_streams", stream, "-read_intervals", "%+#1", "-show_entries", "packet=pts_time", "-of", "csv=p=0", output}).trimmed().toDouble();
+            const auto text = tool("ffprobe", {"-v", "error", "-select_streams", stream, "-read_intervals", "%+#400", "-show_entries", "packet=pts_time", "-of", "csv=p=0", output});
+            double earliest = std::numeric_limits<double>::max();
+            for (const auto &line : text.split('\n')) if (!line.trimmed().isEmpty()) earliest = std::min(earliest, line.trimmed().toDouble());
+            return earliest;
         };
         const double videoStart = first("v:0");
         for (int i = 0; i < tracks.size(); ++i) {
