@@ -79,6 +79,7 @@ class ExportTest : public QObject {
     QTemporaryDir directory;
     QHash<QString, Source> sources;
     QHash<QString, QVector<Time>> keyframes;
+    QStringList lastCommands;  // the latest export's FFmpeg commands, for failure details
 
     QString make(const Recording &r) {
         const QString path = directory.filePath(r.name + "." + r.container);
@@ -111,8 +112,13 @@ class ExportTest : public QObject {
         ExportJob job;
         QSignalSpy finished(&job, &ExportJob::finished);
         QStringList stages;
+        lastCommands.clear();
         connect(&job, &ExportJob::logEvent, this, [&](const QString &type, const QJsonObject &data) {
-            if (type == "export_stage") stages << data["arguments"].toArray().last().toString().section('/', -1) + ": " + data["stage"].toString();
+            if (type != "export_stage") return;
+            stages << data["arguments"].toArray().last().toString().section('/', -1) + ": " + data["stage"].toString();
+            QStringList command;
+            for (const auto &argument : data["arguments"].toArray()) command << argument.toString();
+            lastCommands << data["stage"].toString() + ": ffmpeg " + command.join(' ');
         });
         job.start(plan, output);
         QTRY_VERIFY_WITH_TIMEOUT(!finished.isEmpty(), 600000);
@@ -159,10 +165,12 @@ class ExportTest : public QObject {
             if (tracks[i] < 0) continue;  // muted / mixed tracks are checked by the caller
             auto found = onsets(pcm);
             for (auto &t : found) t += lead;
-            QString detail = QString("track %1: expected beeps at").arg(i);
+            QString detail = QString("track %1 (first video packet %2 s, audio lead %3 s): expected beeps at").arg(i).arg(videoStart, 0, 'f', 3).arg(lead, 0, 'f', 3);
             for (auto t : expected) detail += QString(" %1").arg(t, 0, 'f', 3);
             detail += ", found";
             for (auto t : found) detail += QString(" %1").arg(t, 0, 'f', 3);
+            detail += "\n  output streams:\n" + QString::fromUtf8(tool("ffprobe", {"-v", "error", "-show_entries", "stream=index,codec_name,start_time,duration:stream_tags=:format=start_time", "-of", "compact", output})).trimmed();
+            detail += "\n  export commands:\n    " + lastCommands.join("\n    ");
             QVERIFY2(found.size() == expected.size(), qPrintable(detail));
             for (int k = 0; k < found.size(); ++k) QVERIFY2(std::abs(found[k] - expected[k]) < .025, qPrintable(detail));
         }
