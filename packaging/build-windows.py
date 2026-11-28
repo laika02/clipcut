@@ -54,4 +54,18 @@ subprocess.run([cmake, "-S", str(ROOT), "-B", str(build), "-G", "Ninja",
 subprocess.run([cmake, "--build", str(build), "--parallel"], check=True, env=env)
 test_env = dict(env, QT_PLUGIN_PATH=str(prefix / "share/qt6/plugins"), QT_QPA_PLATFORM="offscreen",
                 GST_PLUGIN_SYSTEM_PATH_1_0=str(prefix / "lib/gstreamer-1.0"))
-subprocess.run([str(bin_dir / "ctest.exe"), "--test-dir", str(build), "--output-on-failure"], check=True, env=test_env)
+tests = subprocess.run([str(bin_dir / "ctest.exe"), "--test-dir", str(build), "--output-on-failure"], env=test_env)
+if tests.returncode:
+    # A test that dies abnormally loses its buffered QtTest output: rerun the failed
+    # ones directly, unbuffered and verbose, and report the raw exit status.
+    failed = (build / "Testing/Temporary/LastTestsFailed.log")
+    names = [line.split(":", 1)[1].strip() for line in failed.read_text().splitlines() if ":" in line] if failed.exists() else []
+    executables = {"core": "core_test", "export": "export_test", "ui": "ui_test", "mutes": "mute_test", "themes": "theme_test"}
+    for name in names:
+        exe = build / (executables.get(name, name) + ".exe")
+        print(f"== rerunning {exe.name} -v1", flush=True)
+        log = build / f"{exe.stem}-rerun.txt"
+        rerun = subprocess.run([str(exe), "-v1", "-o", f"{log},txt", "-o", "-,txt"], env=test_env, cwd=build)
+        if log.exists(): print(log.read_text(errors="replace"), flush=True)
+        print(f"== {exe.name} exit status {rerun.returncode} (0x{rerun.returncode & 0xFFFFFFFF:08X})", flush=True)
+    raise SystemExit("build-windows: tests failed")

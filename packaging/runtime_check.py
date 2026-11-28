@@ -134,7 +134,8 @@ def check_elf(root):
             match = re.match(r"(\S+) => (/\S+)", line)
             if not match:
                 continue
-            name, resolved = match.group(1), pathlib.Path(match.group(2))
+            # glibc >= 2.42 prints the loader by path (/lib64/ld-linux-x86-64.so.2 => ...).
+            name, resolved = pathlib.PurePosixPath(match.group(1)).name, pathlib.Path(match.group(2))
             inside = root in resolved.resolve().parents
             if inside:
                 continue
