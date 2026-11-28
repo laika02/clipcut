@@ -83,6 +83,9 @@ public:
     }
     Q_INVOKABLE QString path(const QUrl &url) const {return QDir::toNativeSeparators(url.toLocalFile());}
     Q_INVOKABLE QString name(const QUrl &url) const {return QFileInfo(url.toLocalFile()).fileName();}
+    Q_INVOKABLE QUrl fromPath(const QString &path) const {return QUrl::fromLocalFile(path);}
+    Q_INVOKABLE QString fileName(const QString &path) const {return QFileInfo(path).fileName();}
+    Q_INVOKABLE QString folderName(const QString &path) const {return QDir::toNativeSeparators(QFileInfo(path).absolutePath());}
     Q_INVOKABLE QUrl parent(const QUrl &url) const {return QUrl::fromLocalFile(QFileInfo(url.toLocalFile()).absolutePath());}
     Q_INVOKABLE bool isDirectory(const QUrl &url) const {return QFileInfo(url.toLocalFile()).isDir();}
     Q_INVOKABLE bool exists(const QUrl &url) const {return QFileInfo::exists(url.toLocalFile());}

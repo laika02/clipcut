@@ -10,6 +10,12 @@
 #include <QEvent>
 #include <QMouseEvent>
 #include <QQuickWindow>
+#include <QCryptographicHash>
+#include <QDataStream>
+#include <QDateTime>
+#include <QDir>
+#include <QSaveFile>
+#include <QStandardPaths>
 #include <algorithm>
 #include <cmath>
 using namespace clipcut;
@@ -34,6 +40,14 @@ static const Command commandList[] = {
 Editor::Editor(Preview *preview) : m_preview(preview) {
     QCoreApplication::instance()->installEventFilter(this);
     connect(&m_job,&ExportJob::logEvent,this,&Editor::logEvent);
+    // Keep each stage's FFmpeg command for the failure details.
+    connect(&m_job,&ExportJob::logEvent,this,[this](const QString &type,const QJsonObject &data) {
+        if(type=="export_stage") {
+            QStringList words;
+            for(const auto &value:data["arguments"].toArray()){auto word=value.toString();if(word.contains(' ')||word.contains(';'))word='"'+word+'"';words<<word;}
+            m_exportLog<<data["stage"].toString()+"\n  ffmpeg "+words.join(' ');
+        } else if(type=="export_stage_complete") m_exportLog<<QString("  done in %1 s").arg(data["elapsed_ms"].toDouble()/1000,0,'f',1);
+    });
     connect(&m_job,&ExportJob::finished,this,[this](bool ok,const QString &path,const QString &message) {
         emit logEvent("export_finished",{{"success",ok},{"path",path},{"message",message}});
         m_exportState=ok?"done":message=="Cancelled"?"cancelled":"error";
@@ -74,7 +88,8 @@ QVariantMap Editor::state() const {
         for(int j=0;j<intervals.size();++j)mutes.append(QVariantMap{{"index",j},{"start",seconds(intervals[j].start)},{"end",seconds(intervals[j].end)},{"selected",m_selectedMuteTrack==i&&m_selectedMute==j}});
         const auto a=m_source.audio[i]; tracks.append(QVariantMap{{"index",i},{"title",a.title.isEmpty()?QString("Track %1").arg(i+1):a.title},
             {"codec",a.codec},{"channels",a.channels},{"included",m_edits.included.contains(i)},{"solo",m_solo==i},{"wave",m_waves.value(i)},
-            {"mutes",mutes},{"modified",temporalEdits(m_source,m_edits)||!intervals.isEmpty()},{"active",m_activeTrack==i}});
+            {"mutes",mutes},{"modified",temporalEdits(m_source,m_edits)||!intervals.isEmpty()||gain(m_edits,i)!=1.0},{"active",m_activeTrack==i},
+            {"gain",gain(m_edits,i)},{"offset",seconds(a.start-m_source.videoStart)}});
     }
     for(int i=0;i<m_edits.deletes.size();++i) { auto r=m_edits.deletes[i]; deletes.append(QVariantMap{{"index",i},{"start",seconds(r.start)},{"end",seconds(r.end)},{"selected",i==m_selectedDelete}}); }
     const auto c=m_edits.crop;
@@ -86,7 +101,7 @@ QVariantMap Editor::state() const {
         {"keptDuration",seconds(keptDuration(m_edits))},{"deletes",deletes},{"tracks",tracks},{"collapse",m_edits.collapse},
         {"dirty",m_dirty},{"modified",temporalEdits(m_source,m_edits)},{"canUndo",m_history.canUndo()},{"canRedo",m_history.canRedo()},
         {"keyframesReady",!m_keys.isEmpty()},{"frameIndexReady",!m_frames.isEmpty()},
-        {"exportState",m_exportState},{"exportPath",m_exportPath},{"exportMessage",m_exportMessage}};
+        {"exportState",m_exportState},{"exportPath",m_exportPath},{"exportMessage",m_exportMessage},{"exportLog",m_exportLog.join(QChar(10))},{"timeOffset",seconds(m_source.videoStart-m_source.formatStart)}};
 }
 void Editor::open(const QUrl &url) {
     if(m_job.running()) { emit notice("Finish or cancel the export before opening another recording."); return; }
@@ -104,7 +119,7 @@ void Editor::open(const QUrl &url) {
                 m_solo=-1; m_selectedDelete=-1;m_activeTrack=source.audio.isEmpty()?-1:0;m_selectedMuteTrack=-1;m_selectedMute=-1; m_dirty=false; m_loading=false; ++m_revision;
                 m_exportState.clear();m_exportPath.clear();m_exportMessage.clear();
                 QVariantList ids;for(auto a:source.audio)ids.append(a.containerId);
-                m_preview->open(source.path,ids); update(false); emit logEvent("media_open",{{"duration",seconds(source.duration)},{"audio_tracks",source.audio.size()}});
+                m_preview->open(source.path,ids,seconds(source.videoStart-source.formatStart)); update(false); addRecent(source.path); emit logEvent("media_open",{{"duration",seconds(source.duration)},{"audio_tracks",source.audio.size()}});
                 analyze(source,cancel,generation);
             });
         } catch(const std::exception &e) {
@@ -126,7 +141,7 @@ void Editor::update(bool commit) {
     QVariantList ranges, included;
     for(auto r:kept(m_edits)) ranges.append(QVariantMap{{"start",seconds(r.start)},{"end",seconds(r.end)}});
     for(auto i:m_edits.included) included.append(i);
-    m_preview->ranges(ranges); m_preview->route(m_solo,included);m_preview->mutes(m_edits.mutes); emit changed();
+    m_preview->ranges(ranges); m_preview->route(m_solo,included);m_preview->mutes(m_edits.mutes);m_preview->gains(m_edits.gains); emit changed();
 }
 bool Editor::eventFilter(QObject *watched,QEvent *event) {
     if(muteDragging()&&watched==m_muteDragWindow) {
@@ -247,6 +262,24 @@ void Editor::scrub(double time,int track,bool settle) {
     if(settle){m_scrubbing=false;update(false);if(m_resume)m_preview->play(true);}
 }
 void Editor::collapse(bool value){m_edits.collapse=value;update();}
+void Editor::setGain(int track,double value) {
+    if(track<0||track>=m_source.audio.size())return;
+    // Snap near 100% so a slider can always return to an untouched (copyable) track.
+    value=std::clamp(value,0.0,2.0);if(std::abs(value-1.0)<.02)value=1.0;
+    if(value==1.0)m_edits.gains.remove(track);else m_edits.gains[track]=value;
+    update();
+}
+QStringList Editor::recent() const {
+    QStringList result;
+    for(const auto &path:m_settings.value("recent").toStringList())if(QFileInfo::exists(path))result<<path;
+    return result;
+}
+void Editor::addRecent(const QString &path) {
+    auto list=m_settings.value("recent").toStringList();
+    list.removeAll(path);list.prepend(path);while(list.size()>8)list.removeLast();
+    m_settings.setValue("recent",list);emit recentChanged();
+}
+void Editor::clearRecent(){m_settings.remove("recent");emit recentChanged();}
 QVariantList Editor::commands() const {
     QVariantList result;for(auto c:commandList)result.append(QVariantMap{{"id",c.id},{"label",c.label},{"key",m_settings.value(QString("keys/")+c.id,c.key)}});return result;
 }
@@ -318,38 +351,99 @@ void Editor::startExport(const QUrl &url,const QVariantMap &v) {
     auto p=planExport(m_source,m_edits,options(v),m_keys);if(!p.error.isEmpty()){emit notice(p.error);return;}
     if(m_job.running())return;
     m_exportRevision=p.options.extractTrack<0?m_revision:~quint64(0);
-    m_exportState="running";m_exportPath=url.isLocalFile()?url.toLocalFile():url.toString();m_exportMessage.clear();emit changed();
+    m_exportState="running";m_exportPath=url.isLocalFile()?url.toLocalFile():url.toString();m_exportMessage.clear();m_exportLog.clear();emit changed();
     m_job.start(p,m_exportPath);
 }
 void Editor::dismissExport(){if(m_job.running())return;m_exportState.clear();m_exportMessage.clear();emit changed();}
+// Analysis results (frame/keyframe index, waveforms) are cached per file version,
+// so reopening a recording is instant.
+QString Editor::analysisCachePath(const Source &source) const {
+    const QFileInfo info(source.path);
+    const auto key=QCryptographicHash::hash((info.absoluteFilePath()+'|'+QString::number(info.size())+'|'+QString::number(info.lastModified().toMSecsSinceEpoch())+"|analysis-v1").toUtf8(),QCryptographicHash::Sha1).toHex();
+    return QStandardPaths::writableLocation(QStandardPaths::CacheLocation)+"/analysis/"+key+".bin";
+}
+bool Editor::loadAnalysis(const Source &source) {
+    QFile file(analysisCachePath(source));
+    if(!file.open(QIODevice::ReadOnly))return false;
+    QDataStream in(&file);in.setVersion(QDataStream::Qt_6_8);
+    QVector<Time> frames,keys;QHash<int,QVariantList> waves;
+    in>>frames>>keys>>waves;
+    if(in.status()!=QDataStream::Ok||frames.isEmpty()||waves.size()!=source.audio.size())return false;
+    m_frames=frames;m_keys=keys;m_waves=waves;
+    emit logEvent("analysis_cache",{{"hit",true}});
+    return true;
+}
+void Editor::analysisPartDone(int generation) {
+    if(generation!=m_generation||++m_analysisParts<2)return;
+    const auto path=analysisCachePath(m_source);
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QSaveFile file(path);
+    if(!file.open(QIODevice::WriteOnly))return;
+    QDataStream out(&file);out.setVersion(QDataStream::Qt_6_8);
+    out<<m_frames<<m_keys<<m_waves;
+    file.commit();
+}
 void Editor::analyze(Source source,std::shared_ptr<std::atomic_bool> cancel,int generation) {
+    m_analysisParts=0;
+    if(loadAnalysis(source)){emit changed();return;}
+    // Packet index: demux only (no decoding). Long recordings may take minutes on slow
+    // disks; it is cancelled with the clip rather than by a fixed timeout.
     m_tasks.append(QtConcurrent::run([this,source,cancel,generation] {
         try {
-            const auto bytes=runTool(mediaTool("ffprobe"),{"-v","error","-select_streams","v:0","-show_packets","-show_entries","packet=pts_time,flags","-of","csv=p=0",source.path},cancel.get(),180000);
+            const auto bytes=runTool(mediaTool("ffprobe"),{"-v","error","-select_streams","v:0","-show_packets","-show_entries","packet=pts_time,flags","-of","csv=p=0",source.path},cancel.get(),4*3600*1000);
             QVector<Time> frames,keys;
             for(auto line:bytes.split('\n')){auto cells=line.split(',');bool ok=false;double time=cells.value(0).toDouble(&ok);if(ok){Time t=fromSeconds(time)-source.videoStart;if(t>=0){frames<<t;if(cells.value(1).contains('K'))keys<<t;}}}
             std::sort(frames.begin(),frames.end());std::sort(keys.begin(),keys.end());
             if(*cancel)return;
-            QMetaObject::invokeMethod(this,[this,cancel,generation,frames,keys]{if(*cancel||generation!=m_generation)return;m_frames=frames;m_keys=keys;emit changed();});
+            QMetaObject::invokeMethod(this,[this,cancel,generation,frames,keys]{if(*cancel||generation!=m_generation)return;m_frames=frames;m_keys=keys;emit changed();analysisPartDone(generation);});
         }catch(const std::exception &e){if(!*cancel){QString message=QString::fromUtf8(e.what());QMetaObject::invokeMethod(this,[this,message]{emit logEvent("index_error",{{"message",message}});});}}
     }));
+    // Waveforms: one decode of the file for every track. Each track is aligned to the
+    // video timeline, resampled to 8 kHz mono and padded to the timeline length; the
+    // tracks are then merged into one interleaved stream and split again here.
     m_tasks.append(QtConcurrent::run([this,source,cancel,generation] {
-        for(int i=0;i<source.audio.size() && !*cancel;++i){
-            QString alignment=QString("asetpts=PTS-(%1)/TB,aresample=8000:async=1:first_pts=0").arg(seconds(source.videoStart-source.formatStart),0,'f',9);
-            QProcess process;process.start(mediaTool("ffmpeg"),{"-v","error","-i",source.path,"-map",QString("0:%1").arg(source.audio[i].streamIndex),"-vn","-af",alignment,"-ac","1","-ar","8000","-f","f32le","pipe:1"});
-            if(!process.waitForStarted(5000))continue;
-            QByteArray pending;QVariantList wave;quint64 count=0;float peak=0;const quint64 bucket=std::max<quint64>(80,seconds(source.duration)*8000/6000);
-            const int bins=std::ceil(seconds(source.duration)*8000/bucket);wave.reserve(bins);for(int b=0;b<bins;++b)wave.append(0.0);
-            QElapsedTimer updates;updates.start();
-            while(process.state()!=QProcess::NotRunning){
-                process.waitForReadyRead(50);pending+=process.readAllStandardOutput();process.readAllStandardError();
-                int usable=pending.size()/4*4;for(int p=0;p<usable;p+=4){float sample;memcpy(&sample,pending.constData()+p,4);peak=std::max(peak,std::abs(sample));if(++count%bucket==0){int bin=count/bucket-1;if(bin<wave.size())wave[bin]=std::min(1.f,peak);peak=0;}}
-                pending.remove(0,usable);
-                if(*cancel){process.kill();process.waitForFinished(2000);return;}
-                if(updates.elapsed()>500){updates.restart();QMetaObject::invokeMethod(this,[this,cancel,generation,i,wave]{if(*cancel||generation!=m_generation)return;m_waves[i]=wave;emit changed();});}
-            }
-            if(count%bucket&&int(count/bucket)<wave.size())wave[int(count/bucket)]=peak;
-            QMetaObject::invokeMethod(this,[this,cancel,generation,i,wave]{if(*cancel||generation!=m_generation)return;m_waves[i]=wave;emit changed();});
+        const int tracks=source.audio.size();
+        if(tracks==0){QMetaObject::invokeMethod(this,[this,generation]{analysisPartDone(generation);});return;}
+        const QString length=QString::number(seconds(source.duration),'f',6);
+        QStringList graph;QString merged;
+        for(int i=0;i<tracks;++i) {
+            graph<<QString("[0:%1]asetpts=PTS-(%2)/TB,aresample=8000:async=1:first_pts=0,aformat=sample_fmts=flt:channel_layouts=mono,apad=whole_dur=%3,atrim=duration=%3[w%4]")
+                     .arg(source.audio[i].streamIndex).arg(seconds(source.videoStart-source.formatStart),0,'f',9).arg(length).arg(i);
+            merged+=QString("[w%1]").arg(i);
         }
+        QString output="[w0]";
+        if(tracks>1){graph<<merged+QString("amerge=inputs=%1[all]").arg(tracks);output="[all]";}
+        QProcess process;
+        process.start(mediaTool("ffmpeg"),{"-v","error","-i",source.path,"-vn","-filter_complex",graph.join(';'),"-map",output,"-f","f32le","pipe:1"});
+        if(!process.waitForStarted(5000))return;
+        const quint64 bucket=std::max<quint64>(80,seconds(source.duration)*8000/6000);
+        const int bins=std::ceil(seconds(source.duration)*8000/bucket);
+        QVector<QVariantList> waves(tracks);
+        for(auto &wave:waves){wave.reserve(bins);for(int b=0;b<bins;++b)wave.append(0.0);}
+        QVector<float> peaks(tracks,0.f);
+        QByteArray pending;quint64 count=0;
+        QElapsedTimer updates;updates.start();
+        auto publish=[&]{
+            QHash<int,QVariantList> snapshot;for(int i=0;i<tracks;++i)snapshot[i]=waves[i];
+            QMetaObject::invokeMethod(this,[this,cancel,generation,snapshot]{if(*cancel||generation!=m_generation)return;m_waves=snapshot;emit changed();});
+        };
+        const int frameBytes=4*tracks;
+        while(process.state()!=QProcess::NotRunning) {
+            process.waitForReadyRead(50);pending+=process.readAllStandardOutput();process.readAllStandardError();
+            const int usable=pending.size()/frameBytes*frameBytes;
+            for(int p=0;p<usable;p+=frameBytes) {
+                for(int i=0;i<tracks;++i){float sample;memcpy(&sample,pending.constData()+p+4*i,4);peaks[i]=std::max(peaks[i],std::abs(sample));}
+                if(++count%bucket==0){const int bin=count/bucket-1;if(bin<bins)for(int i=0;i<tracks;++i){waves[i][bin]=std::min(1.f,peaks[i]);peaks[i]=0;}}
+            }
+            pending.remove(0,usable);
+            if(*cancel){process.kill();process.waitForFinished(2000);return;}
+            if(updates.elapsed()>500){updates.restart();publish();}
+        }
+        if(count%bucket&&int(count/bucket)<bins)for(int i=0;i<tracks;++i)waves[i][int(count/bucket)]=std::min(1.f,peaks[i]);
+        const bool ok=process.exitStatus()==QProcess::NormalExit&&process.exitCode()==0;
+        if(!ok){const auto message=QString::fromUtf8(process.readAllStandardError()).right(2000);QMetaObject::invokeMethod(this,[this,message]{emit logEvent("waveform_error",{{"message",message}});});}
+        publish();
+        // Only a complete waveform is cached.
+        if(ok)QMetaObject::invokeMethod(this,[this,cancel,generation]{if(!*cancel)analysisPartDone(generation);});
     }));
 }

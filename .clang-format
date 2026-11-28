@@ -1,0 +1,11 @@
+# Run before committing C++: clang-format -i src/*/*.cpp src/*/*.hpp src/main.cpp tests/*.cpp
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 140
+AccessModifierOffset: -4
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLambdasOnASingleLine: Inline
+BreakBeforeBraces: Attach
+PointerAlignment: Right
+SortIncludes: false

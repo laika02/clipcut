@@ -1,0 +1,49 @@
+# ClipCut Linux build and validation environment: Artix Linux x86_64 baseline.
+#
+# One environment builds the application, libgstqml6.so and libgstlibav.so and
+# supplies every bundled Qt/GStreamer/FFmpeg runtime library. All packages come
+# from one dated Artix archive snapshot; the listed versions are verified after
+# provisioning (packaging/linux/check-environment.sh) and feed the plugin build
+# cache key, so a Qt or GStreamer change can never reuse stale plugin binaries.
+#
+# To upgrade: pick a new snapshot date and image digest, update every version
+# below, then update gstreamer-source to the snapshot's gstreamer version.
+image docker.io/artixlinux/artixlinux:base-devel@sha256:59133eb445c0f6b4d06fbec53794cca06d1f6ea9d627fa7e051653cf829c0712
+snapshot 2026/11/26
+# GStreamer version the custom plugins are built from (must equal gstreamer below).
+gstreamer-source 1.28.9
+package cmake 4.5.1-1
+package ninja 1.13.2-3
+package meson 1.12.1-2
+package pkgconf 3.0.11-1
+package git 2.56.1-1
+package python 3.14.10-1
+package curl 8.23.0-2
+package patchelf 0.19.3-1
+package zstd 1.5.7-3
+package gcc 16.2.1+r23+gd564253eb6c8-1
+package binutils 2.47-4
+package glibc 2.44+r78+gfcfb867c58ab-1
+package qt6-base 6.12.1-1
+package qt6-declarative 6.12.1-1
+package qt6-wayland 6.12.1-1
+package qt6-svg 6.12.1-1
+package qt6-shadertools 6.12.1-1
+package qt6-imageformats 6.12.1-1
+package gstreamer 1.28.9-3.1
+package gst-plugins-base 1.28.9-3.1
+package gst-plugins-base-libs 1.28.9-3.1
+package gst-plugins-good 1.28.9-3.1
+package gst-plugins-bad 1.28.9-3.1
+package gst-plugins-bad-libs 1.28.9-3.1
+package gst-libav 1.28.9-3.1
+package gst-plugin-pipewire 1:1.6.11-2
+package ffmpeg 2:9.1-1.1
+package libglvnd 1.7.0-3
+package wayland 1.26.0-1
+package wayland-protocols 1.50-1
+# Validation only: headless compositor, software/hardware GL drivers, fonts.
+package mesa 1:26.3.1-3
+package sway 1:1.12-4
+package xorg-xwayland 24.1.15-1
+package noto-fonts 1:2026.11.01-1

@@ -1,0 +1,7 @@
+# Pinned ClipCut Linux build/validation image (Artix x86_64 baseline).
+# Build:  podman build -f packaging/linux/Containerfile -t clipcut-artix-build .
+# The base digest and package snapshot must match packaging/linux/environment.lock
+# (check-environment.sh verifies every package version at the end).
+FROM docker.io/artixlinux/artixlinux:base-devel@sha256:59133eb445c0f6b4d06fbec53794cca06d1f6ea9d627fa7e051653cf829c0712
+COPY packaging/linux/environment.lock packaging/linux/provision.sh packaging/linux/check-environment.sh /opt/clipcut-env/
+RUN /opt/clipcut-env/provision.sh

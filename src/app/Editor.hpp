@@ -17,6 +17,7 @@ class Editor : public QObject {
     Q_PROPERTY(bool forceEncode READ forceEncode WRITE setForceEncode NOTIFY preferencesChanged)
     Q_PROPERTY(bool muteDragging READ muteDragging NOTIFY muteDragChanged)
     Q_PROPERTY(QObject* job READ job CONSTANT)
+    Q_PROPERTY(QStringList recent READ recent NOTIFY recentChanged)
 public:
     explicit Editor(Preview *preview);
     ~Editor() override;
@@ -31,6 +32,9 @@ public:
     void setFastCopy(bool value);
     void setForceEncode(bool value);
     QObject *job() { return &m_job; }
+    QStringList recent() const;
+    Q_INVOKABLE void clearRecent();
+    Q_INVOKABLE void setGain(int track, double value);
     Q_INVOKABLE void open(const QUrl &url);
     Q_INVOKABLE void dispatch(const QString &id);
     Q_INVOKABLE void beginGesture();
@@ -67,6 +71,7 @@ signals:
     void logEvent(const QString &type, const QJsonObject &data);
     void muteDragChanged();
     void muteDragFinished(int track, int part);
+    void recentChanged();
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 private:
@@ -74,6 +79,10 @@ private:
     void moveMuteDrag(double sceneX);
     void finishMuteDrag();
     void analyze(clipcut::Source source, std::shared_ptr<std::atomic_bool> cancel, int generation);
+    void analysisPartDone(int generation);
+    QString analysisCachePath(const clipcut::Source &source) const;
+    bool loadAnalysis(const clipcut::Source &source);
+    void addRecent(const QString &path);
     clipcut::ExportOptions options(const QVariantMap &values) const;
     Preview *m_preview;
     clipcut::Source m_source;
@@ -96,4 +105,6 @@ private:
     double m_muteDragPressX=0, m_muteDragSecondsPerPixel=0;
     quint64 m_revision = 0, m_exportRevision = 0;
     QString m_exportState,m_exportPath,m_exportMessage;
+    QStringList m_exportLog;
+    int m_analysisParts = 0;
 };

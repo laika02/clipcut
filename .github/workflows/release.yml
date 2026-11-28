@@ -1,0 +1,133 @@
+# Builds Windows and Linux packages from the same commit, validates each
+# extracted artifact on its own platform, and publishes a GitHub release only
+# for v* tags after BOTH gates pass. Pull requests and branch pushes run the
+# gates and upload the packages as run artifacts; they never publish.
+name: Release
+
+on:
+  pull_request:
+  push:
+    # release/** builds and gates both packages for testing (artifacts only).
+    branches: [main, "release/**"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  linux:
+    name: Linux (Artix x86_64)
+    runs-on: ubuntu-24.04
+    container:
+      # Must equal the image line in packaging/linux/environment.lock (checked below).
+      image: docker.io/artixlinux/artixlinux:base-devel@sha256:59133eb445c0f6b4d06fbec53794cca06d1f6ea9d627fa7e051653cf829c0712
+    env:
+      CLIPCUT_BUILD_IMAGE: docker.io/artixlinux/artixlinux:base-devel@sha256:59133eb445c0f6b4d06fbec53794cca06d1f6ea9d627fa7e051653cf829c0712
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check image pin matches the environment lock
+        run: |
+          grep -qx "image $CLIPCUT_BUILD_IMAGE" packaging/linux/environment.lock
+          grep -q "${CLIPCUT_BUILD_IMAGE#*:}" packaging/linux/Containerfile
+      - name: Provision pinned Artix snapshot
+        run: packaging/linux/provision.sh
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .deps/sources
+            .deps/linux-build
+          # Plugin build directories are additionally keyed by the environment fingerprint.
+          key: linux-deps-${{ hashFiles('packaging/linux/environment.lock', 'packaging/gstreamer-sources.lock') }}
+      - name: Build
+        run: packaging/build-linux.sh
+      - name: Package
+        run: python3 packaging/package-linux.py
+      - name: Validate extracted package (headless Sway, Wayland/OpenGL)
+        run: |
+          useradd -m gate
+          mkdir -p gate-linux && chown gate gate-linux
+          archive=$(ls dist/ClipCut-*-linux-x64.tar.gz)
+          # Hosted runners have no audio device: use ClipCut's silent audio mode.
+          runuser -u gate -- packaging/linux/run-gate.sh "$archive" --out gate-linux --silent-audio
+      - name: Gate summary
+        if: always()
+        run: |
+          [ -f gate-linux/gate-report.json ] && python3 -c "import json;r=json.load(open('gate-linux/gate-report.json'));print('\n'.join(('- ' + ('✅' if c['ok'] else '❌') + ' ' + c['check'] + (': ' + c['detail'] if c['detail'] else '')) for c in r['checks']))" >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-linux
+          path: gate-linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-linux
+          path: dist/ClipCut-*-linux-x64.tar.gz
+          if-no-files-found: error
+
+  windows:
+    name: Windows (MSYS2 MINGW64, native)
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"  # stdlib zstd for the locked MSYS2 packages
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .deps/downloads
+            .deps/sources
+          key: windows-deps-${{ hashFiles('packaging/windows-dependencies.lock.json', 'packaging/gstreamer-sources.lock') }}
+      - name: Build with the pinned MSYS2 toolchain
+        run: python packaging/build-windows.py
+      - name: Package
+        run: python packaging/package-windows.py
+      - name: Validate extracted package (real Windows desktop session)
+        shell: pwsh
+        run: |
+          $env:CLIPCUT_OBJDUMP = "$PWD\.deps\windows\mingw64\bin\objdump.exe"
+          $archive = (Get-ChildItem dist\ClipCut-*-windows-x64.zip).FullName
+          # Hosted runners have no audio device: use ClipCut's silent audio mode.
+          python packaging/validate-package.py $archive --out gate-windows --silent-audio
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Gate summary
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path gate-windows/gate-report.json) {
+            $r = Get-Content gate-windows/gate-report.json | ConvertFrom-Json
+            $r.checks | ForEach-Object { "- " + $(if ($_.ok) { "✅" } else { "❌" }) + " " + $_.check + $(if ($_.detail) { ": " + $_.detail }) } | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-windows
+          path: gate-windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-windows
+          path: dist/ClipCut-*-windows-x64.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish release
+    needs: [linux, windows]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: release
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --verify-tag

@@ -66,7 +66,7 @@ void PerformanceLog::setPath(const QString &value) {
     if(!file.isEmpty()) {
         m_file.setFileName(file);
         if(!m_file.open(QIODevice::WriteOnly|QIODevice::Truncate)) qWarning()<<"Could not open performance log:"<<m_file.errorString();
-        else event("startup",{{"version","0.1.0"},{"qt",qVersion()},{"gstreamer",gst_version_string()},{"os",QSysInfo::prettyProductName()},{"platform",QGuiApplication::platformName()},{"memory_bytes",residentBytes()}});
+        else event("startup",{{"version",CLIPCUT_VERSION},{"qt",qVersion()},{"gstreamer",gst_version_string()},{"os",QSysInfo::prettyProductName()},{"platform",QGuiApplication::platformName()},{"memory_bytes",residentBytes()}});
     }
     m_frames.clear();m_previousFrame=0;m_firstFrame=false;emit pathChanged();
 }

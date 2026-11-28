@@ -36,10 +36,12 @@ struct Edits {
     QHash<int,QList<Interval>> mutes;
     QRect crop;
     QList<int> included;
+    QHash<int,double> gains;  // per-track volume multiplier; absent means 1.0
     bool collapse = true;
     bool operator==(const Edits &) const = default;
 };
 QList<Interval> normalize(QList<Interval> intervals);
+inline double gain(const Edits &edits, int track) { return edits.gains.value(track, 1.0); }
 // Merge completed regions and remap selection; retain unfinished start markers.
 int mergeRegions(QList<Interval> &intervals, int selected = -1);
 QList<Interval> muted(const Edits &edits, int track, Interval range);
