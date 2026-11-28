@@ -131,7 +131,8 @@ def check_elf(root):
                 # when the executable exports them; ClipCut does not, so report all.
                 errors.append(f"{module.relative_to(root)}: {line}")
                 continue
-            match = re.match(r"(\S+) => (/\S+)", line)
+            # "name => /path (0x...)": the path may contain spaces.
+            match = re.match(r"(\S+) => (/.*?) \(0x[0-9a-f]+\)$", line)
             if not match:
                 continue
             # glibc >= 2.42 prints the loader by path (/lib64/ld-linux-x86-64.so.2 => ...).

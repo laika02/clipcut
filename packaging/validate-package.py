@@ -209,7 +209,12 @@ def main():
                     f"exit {code}")
         loading = (out / "gst-plugin-loading.log").read_text(errors="replace") if (out / "gst-plugin-loading.log").exists() else ""
         scanner = str(package / ("gst-plugin-scanner.exe" if WINDOWS else "gst-plugin-scanner"))
-        spawned = any(scanner in line for line in loading.splitlines() if "Trying to spawn gst-plugin-scanner helper" in line)
+        # The scanner child reopens GST_DEBUG_FILE and overwrites the parent's lines (such as
+        # "Trying to spawn ..."), so take the evidence from both sides: the app reports the
+        # scanner it configured, and the child's own lines show it ran and loaded bundled plugins.
+        bundled = str(package / "gstreamer")
+        spawned = (f"scanner: {scanner}" in output and "Plugin scanner child running" in loading
+                   and any("Plugin scanner loading file" in line and bundled in line for line in loading.splitlines()))
         broken = "Spawning gst-plugin-scanner helper failed" in loading or "No gst-plugin-scanner available" in loading
         gate.record("packaged scanner completed a fresh scan", spawned and not broken and "registry:" in output and "(written)" in output,
                     "scanner spawned from package" if spawned else "packaged scanner was not used")

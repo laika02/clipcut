@@ -159,7 +159,11 @@ class ExportTest : public QObject {
         const auto first = [&](const QString &stream) {
             const auto text = tool("ffprobe", {"-v", "error", "-select_streams", stream, "-read_intervals", "%+#400", "-show_entries", "packet=pts_time", "-of", "csv=p=0", output});
             double earliest = std::numeric_limits<double>::max();
-            for (const auto &line : text.split('\n')) if (!line.trimmed().isEmpty()) earliest = std::min(earliest, line.trimmed().toDouble());
+            for (const auto &line : text.split('\n')) {
+                bool ok = false;  // skip N/A timestamps and side-data lines
+                const double value = line.trimmed().toDouble(&ok);
+                if (ok) earliest = std::min(earliest, value);
+            }
             return earliest;
         };
         const double videoStart = first("v:0");
@@ -175,6 +179,7 @@ class ExportTest : public QObject {
             for (auto t : expected) detail += QString(" %1").arg(t, 0, 'f', 3);
             detail += ", found";
             for (auto t : found) detail += QString(" %1").arg(t, 0, 'f', 3);
+            detail += "\n  first audio packet lines: " + QString::fromUtf8(tool("ffprobe", {"-v", "error", "-select_streams", QString("a:%1").arg(i), "-read_intervals", "%+#6", "-show_entries", "packet=pts_time", "-of", "csv=p=0", output})).simplified();
             detail += "\n  output streams:\n" + QString::fromUtf8(tool("ffprobe", {"-v", "error", "-show_entries", "stream=index,codec_name,start_time,duration:stream_tags=:format=start_time", "-of", "compact", output})).trimmed();
             detail += "\n  export commands:\n    " + lastCommands.join("\n    ");
             QVERIFY2(found.size() == expected.size(), qPrintable(detail));

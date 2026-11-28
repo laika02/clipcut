@@ -95,7 +95,7 @@ while True:
     for path in pending:
         seen.add(path)
         output = subprocess.run(["ldd", str(path)], env=env, capture_output=True, text=True).stdout
-        for name, resolved in re.findall(r"^\s*(\S+) => (/\S+) ", output, re.M):
+        for name, resolved in re.findall(r"^\s*(\S+) => (/.*?) \(0x[0-9a-f]+\)$", output, re.M):
             name = pathlib.PurePosixPath(name).name  # the loader is printed by path
             if ELF_HOST.match(name): continue
             target = dest / "lib" / name
