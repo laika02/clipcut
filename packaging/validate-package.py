@@ -209,12 +209,18 @@ def main():
                     f"exit {code}")
         loading = (out / "gst-plugin-loading.log").read_text(errors="replace") if (out / "gst-plugin-loading.log").exists() else ""
         scanner = str(package / ("gst-plugin-scanner.exe" if WINDOWS else "gst-plugin-scanner"))
-        # The scanner child reopens GST_DEBUG_FILE and overwrites the parent's lines (such as
-        # "Trying to spawn ..."), so take the evidence from both sides: the app reports the
-        # scanner it configured, and the child's own lines show it ran and loaded bundled plugins.
+        # The app reports the scanner it configured; the debug log must show that helper ran.
+        # Linux: the child reopens GST_DEBUG_FILE and overwrites the parent's lines, so the
+        # evidence is the child's own lines loading bundled plugins. Windows: the child logs
+        # nothing there; the parent's spawn line names the helper and the version handshake
+        # proves it started and answered.
         bundled = str(package / "gstreamer")
-        spawned = (f"scanner: {scanner}" in output and "Plugin scanner child running" in loading
-                   and any("Plugin scanner loading file" in line and bundled in line for line in loading.splitlines()))
+        lines = loading.splitlines()
+        child = "Plugin scanner child running" in loading and any(
+            "Plugin scanner loading file" in line and bundled in line for line in lines)
+        parent = any("Trying to spawn gst-plugin-scanner helper" in line and scanner in line for line in lines) and (
+            "Got version packet from client" in loading or "Got VERSION 3 from child" in loading)
+        spawned = f"scanner: {scanner}" in output and (child or parent)
         broken = "Spawning gst-plugin-scanner helper failed" in loading or "No gst-plugin-scanner available" in loading
         gate.record("packaged scanner completed a fresh scan", spawned and not broken and "registry:" in output and "(written)" in output,
                     "scanner spawned from package" if spawned else "packaged scanner was not used")
