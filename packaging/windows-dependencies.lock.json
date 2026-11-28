@@ -892,8 +892,8 @@
     "sha256": "70d46458851c51b27faf4befe4c946d386836487156209541cc2dec4aade5fdc"
   },
   "mingw-w64-x86_64-zlib": {
-    "file": "mingw-w64-x86_64-zlib-1.3.2-2-any.pkg.tar.zst",
-    "sha256": "9e75842a070ba648e986e12424e1c92c9d7d77200e85f6a34eeb600819f2e694"
+    "file": "mingw-w64-x86_64-zlib-1.4-2-any.pkg.tar.zst",
+    "sha256": "2a065fb3311d6c08bd2c7431a092b912ade08a83954474e06ea4eb0479d908cd"
   },
   "mingw-w64-x86_64-zstd": {
     "file": "mingw-w64-x86_64-zstd-1.5.7-2-any.pkg.tar.zst",

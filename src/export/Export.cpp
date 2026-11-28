@@ -150,7 +150,7 @@ struct Cluster { Time start = 0, end = 0; QList<int> ranges; };
 static QList<Cluster> clusterRanges(const QList<Interval> &ranges) {
     QList<Cluster> result;
     for (int i = 0; i < ranges.size(); ++i) {
-        if (result.isEmpty() || ranges[i].start - result.last().end > 30 * Second) result.append({ranges[i].start, ranges[i].end, {}});
+        if (result.isEmpty() || ranges[i].start - result.last().end > 30 * Second) result.append(Cluster{ranges[i].start, ranges[i].end, {}});
         result.last().end = ranges[i].end;
         result.last().ranges.append(i);
     }

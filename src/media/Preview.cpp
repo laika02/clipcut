@@ -130,7 +130,7 @@ void PlaybackWorker::padAdded(GstElement *, GstPad *pad, gpointer user) {
         // Streaming owns branch construction; publish routing on the control thread.
         gst_object_ref(volume);
         QMetaObject::invokeMethod(self, [self, volume, index, generation] {
-            if(generation==self->m_generation) { self->m_audio.append({volume, index}); self->route(); emit self->audioTracks(self->m_audio.size()); }
+            if(generation==self->m_generation) { self->m_audio.append(Branch{volume, index}); self->route(); emit self->audioTracks(self->m_audio.size()); }
             gst_object_unref(volume);
         }, Qt::QueuedConnection);
         for (auto e : {queue, convert, resample, filter, volume, mute}) gst_element_sync_state_with_parent(e);
