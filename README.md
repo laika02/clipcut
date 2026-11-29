@@ -1,4 +1,4 @@
-# ClipCut v0.2
+# ClipCut v1.1
 
 ClipCut is a desktop video editor for quickly cropping, trimming, and sharing a single recording. Remove sections from the middle of a clip, mute individual audio tracks, and export the result without re-encoding streams that can be copied.
 
