@@ -2,7 +2,7 @@
 
 ClipCut is a desktop video editor for quickly cropping, trimming, and sharing a single recording. Remove sections from the middle of a clip, mute individual audio tracks, and export the result without re-encoding streams that can be copied.
 
-v0.2 is a rewrite in C++20 and Qt Quick. It uses GStreamer for playback and FFmpeg for export.
+v1 is a rewrite in C++20 and Qt Quick. It uses GStreamer for playback and FFmpeg for export.
 
 ## Run ClipCut
 
